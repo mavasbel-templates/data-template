@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Compose wrapper for the dataload entry point.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec uv run --project "$ROOT" dataload "$@"
