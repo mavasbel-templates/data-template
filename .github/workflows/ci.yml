@@ -13,12 +13,20 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked
-      - run: docker compose up -d --wait
-      - run: bash init-db.sh
-      - run: uv run coverage run -m pytest
-      - run: uv run coverage report
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy --strict src tests
-      - run: bash scripts/run_papermill.sh
+      - run: uv run mypy --strict src tests scripts
+      - run: uv run python scripts/check_arch.py
       - run: bash scripts/check_secrets.sh
+      - run: uv run coverage run --omit='*/composition.py' -m pytest tests/unit
+      - run: uv run coverage report --omit='*/composition.py'
+      - run: uv run coverage run --omit='*/postgres_sql.py' -m pytest tests/e2e
+      - run: uv run coverage report --omit='*/postgres_sql.py'
+      - run: bash init-db.sh
+      - run: bash init-db.sh
+      - run: uv run pytest tests/component tests/live
+      - run: bash scripts/run_papermill.sh
+      - run: uv run python scripts/mutation_gate.py unit
+      - run: uv run python scripts/mutation_gate.py e2e
+      - if: always()
+        run: docker compose down -v

@@ -12,3 +12,4 @@ notebooks/*.executed.ipynb
 .env
 mutants/
 .mutmut-cache
+var/

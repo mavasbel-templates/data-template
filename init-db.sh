@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # data-composition: bring up Postgres, apply migrations, roles, then seed.
+# Idempotent: run it twice and every migration is applied once. Prints no credentials.
+# Set COMPOSE_PROJECT_NAME to isolate the compose project.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
-DSN="${DATABASE_URL:-postgresql://template_admin:template_admin@localhost:55432/template_db}"
 
 psql_exec() {
   docker compose exec -T db psql -v ON_ERROR_STOP=1 -U template_admin -d template_db "$@"
@@ -39,4 +40,4 @@ psql_exec -c "GRANT SELECT ON ALL TABLES IN SCHEMA public TO template_reader;"
 psql_exec -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO template_reader;"
 
 psql_exec -f - <seed/seed.sql
-printf 'database ready: %s\n' "$DSN"
+printf 'database ready\n'

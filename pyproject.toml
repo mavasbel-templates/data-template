@@ -1,14 +1,14 @@
 [project]
 name = "data-template"
 version = "0.1.0"
-description = "Gated Postgres data starter template (placeholder)"
+description = "Gated data starter template: hexagonal loader over SQL, store, secrets and object ports (placeholder)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.13,<3.14"
 dependencies = ["psycopg[binary]==3.3.10"]
 
 [project.scripts]
-dataload = "data_template.cli:main"
+dataload = "data_template.composition:main"
 
 [dependency-groups]
 dev = [
@@ -32,12 +32,13 @@ packages = ["src/data_template"]
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+extend-exclude = ["mutants", ".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S106"]
 
 [tool.mypy]
 strict = true
@@ -56,8 +57,11 @@ skip_covered = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: requires the compose Postgres"]
+markers = ["live: real dependencies (file system, sqlite, compose Postgres)"]
 addopts = "-q"
 
+# Unit-tier mutation run; scripts/mutation_gate.py rewrites this table per tier.
 [tool.mutmut]
 source_paths = ["src/data_template"]
+do_not_mutate = ["src/data_template/composition.py"]
+pytest_add_cli_args_test_selection = ["tests/unit"]

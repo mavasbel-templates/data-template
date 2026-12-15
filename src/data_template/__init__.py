@@ -1,1 +1,1 @@
-"""data-template: gated Postgres sample loader."""
+"""data-template: gated data starter (hexagonal: core, ports, adapters, composition)."""
