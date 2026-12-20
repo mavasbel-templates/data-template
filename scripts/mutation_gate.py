@@ -1,9 +1,11 @@
-"""Mutation gate for one test tier: copy the project to a temp dir, run mutmut, require 100 %.
+"""Mutation gate: copy the project to a temp dir, run mutmut, require 100 %.
 
-Usage: uv run python scripts/mutation_gate.py unit|e2e
+Usage: uv run python scripts/mutation_gate.py
 
-score = (killed + timeout) / (killed + timeout + survived + no tests); every other
-status (suspicious, segfault, not checked, ...) also fails the gate; there is no retry.
+The unit and component suites kill the mutants together over the package minus
+composition.py. score = (killed + timeout) / (killed + timeout + survived + no
+tests); every other status (suspicious, segfault, not checked, ...) also fails
+the gate; there is no retry.
 """
 
 from __future__ import annotations
@@ -16,23 +18,20 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TIERS = {
-    # Unit tier mutates core, ports and adapters; composition is covered by e2e only.
-    "unit": ('["src/data_template/composition.py"]', '["tests/unit"]'),
-    # e2e mutates the whole source except the Postgres adapter, which needs the compose
-    # database and is mutation-tested by the unit tier (fake driver) and checked by live tests.
-    "e2e": ('["src/data_template/adapters/postgres_sql.py"]', '["tests/e2e"]'),
-}
+# composition.py is covered by the end-to-end suite only and has no mutation gate. The unit and
+# component suites mutate everything else, including postgres_sql.py through the
+# fake driver; the live tier runs postgres_sql.py against compose Postgres.
+DO_NOT_MUTATE = '["src/data_template/composition.py"]'
+SELECTION = '["tests/unit", "tests/component"]'
 GOOD = {"killed", "timeout"}
 
 
-def mutmut_table(tier: str) -> str:
-    do_not_mutate, selection = TIERS[tier]
+def mutmut_table() -> str:
     return (
         "[tool.mutmut]\n"
         'source_paths = ["src/data_template"]\n'
-        f"do_not_mutate = {do_not_mutate}\n"
-        f"pytest_add_cli_args_test_selection = {selection}\n"
+        f"do_not_mutate = {DO_NOT_MUTATE}\n"
+        f"pytest_add_cli_args_test_selection = {SELECTION}\n"
     )
 
 
@@ -47,18 +46,17 @@ def results(command: list[str], work: Path) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1 or argv[0] not in TIERS:
-        print("usage: mutation_gate.py unit|e2e", file=sys.stderr)
+    if argv:
+        print("usage: mutation_gate.py", file=sys.stderr)
         return 2
-    tier = argv[0]
-    work = Path(tempfile.gettempdir()) / f"data-template-mutmut-{tier}"
+    work = Path(tempfile.gettempdir()) / "data-template-mutmut"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     shutil.copytree(ROOT / "src", work / "src")
     shutil.copytree(ROOT / "tests", work / "tests", ignore=shutil.ignore_patterns("__pycache__"))
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     head = pyproject[: pyproject.index("[tool.mutmut]")]
-    (work / "pyproject.toml").write_text(head + mutmut_table(tier), encoding="utf-8")
+    (work / "pyproject.toml").write_text(head + mutmut_table(), encoding="utf-8")
     command = [sys.executable, "-m", "mutmut"]
     subprocess.run([*command, "run"], cwd=work, check=True)  # noqa: S603
     listing = results(command, work)
@@ -71,7 +69,7 @@ def main(argv: list[str]) -> int:
     for line in listing.splitlines():
         if ": " in line and line.rsplit(": ", 1)[1].strip() not in GOOD:
             print(line.strip())
-    print(f"mutation {tier}: {dict(statuses)} score {good}/{total}")
+    print(f"mutation: {dict(statuses)} score {good}/{total}")
     if total and not bad:
         shutil.rmtree(work)
         return 0

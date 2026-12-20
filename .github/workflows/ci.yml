@@ -26,7 +26,6 @@ jobs:
       - run: bash init-db.sh
       - run: uv run pytest tests/component tests/live
       - run: bash scripts/run_papermill.sh
-      - run: uv run python scripts/mutation_gate.py unit
-      - run: uv run python scripts/mutation_gate.py e2e
+      - run: uv run python scripts/mutation_gate.py
       - if: always()
         run: docker compose down -v

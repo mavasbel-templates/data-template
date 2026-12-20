@@ -60,8 +60,8 @@ testpaths = ["tests"]
 markers = ["live: real dependencies (file system, sqlite, compose Postgres)"]
 addopts = "-q"
 
-# Unit-tier mutation run; scripts/mutation_gate.py rewrites this table per tier.
+# Mutation gate: the unit and component suites kill mutants together.
 [tool.mutmut]
 source_paths = ["src/data_template"]
 do_not_mutate = ["src/data_template/composition.py"]
-pytest_add_cli_args_test_selection = ["tests/unit"]
+pytest_add_cli_args_test_selection = ["tests/unit", "tests/component"]

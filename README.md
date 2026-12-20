@@ -97,16 +97,19 @@ uv run coverage report --omit='*/postgres_sql.py'         # 100 % line + branch
 bash init-db.sh && bash init-db.sh                        # idempotent migrations
 uv run pytest tests/component tests/live
 bash scripts/run_papermill.sh
-uv run python scripts/mutation_gate.py unit               # 100 % mutation, unit tier alone
-uv run python scripts/mutation_gate.py e2e                # 100 % mutation, e2e tier alone
+uv run python scripts/mutation_gate.py                    # 100 % mutation, unit + component
 uv run python scripts/check_arch.py
 bash scripts/check_secrets.sh                             # secrets, paths, e-mails, IPs
 ```
 
-Exclusions, each covered elsewhere: `composition.py` is outside the unit tier (it is the
-e2e tier's subject); `postgres_sql.py` is outside the e2e tier because it needs the compose
-database — the unit tier covers and mutation-tests it with a fake driver, and the live tier
-runs it against real Postgres. `scripts/mutation_gate.py` runs mutmut in a temp copy with
-the tier's test selection; any status other than killed or timeout (including
-`suspicious`) fails the gate. `tests/conftest.py` gives every pytest process its own
-temporary root so parallel mutmut workers never share pytest's temp directories.
+Boundary between the tiers: mutation tests kill mutants with the unit and component suites
+together over the package minus `composition.py`. `composition.py` is the e2e tier's
+subject at 100 % line and branch coverage and is excluded from mutation
+(`do_not_mutate`). `postgres_sql.py` is outside the e2e coverage scope because it needs the
+compose database; it is mutation-tested with the unit and component suites through the
+fake driver, and the live tier runs it against real Postgres. E2e is covered by line and
+branch coverage only; mutation is not run with the e2e tier. `scripts/mutation_gate.py`
+runs mutmut in a temp copy outside the repository with the unit and component test
+selection; any status other than killed or timeout (including `suspicious`) fails the
+gate. `tests/conftest.py` gives every pytest process its own temporary root so parallel
+mutmut workers never share pytest's temp directories.
