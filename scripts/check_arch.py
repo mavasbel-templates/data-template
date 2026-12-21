@@ -4,7 +4,12 @@ Rules:
 - core imports only the standard library and other core modules;
 - ports import only the standard library and core;
 - adapters import the standard library, third-party packages, core and ports, never
-  another adapter;
+  another adapter or the persistence layer;
+- persistence imports the standard library, third-party ORM/migration packages, core
+  and ports, never an adapter or composition;
+- ORM and migration packages (sqlmodel, sqlalchemy, alembic) are forbidden in core,
+  ports and adapters;
+- composition wires every layer;
 - only composition.py reads the environment (os.environ, os.getenv, environ);
 - no absolute home or temp path literals anywhere in the package.
 """
@@ -22,8 +27,11 @@ ALLOWED = {
     "core": {"core"},
     "ports": {"core"},
     "adapters": {"core", "ports"},
-    "composition": {"core", "ports", "adapters"},
+    "persistence": {"core", "ports"},
+    "composition": {"core", "ports", "adapters", "persistence"},
 }
+ORM_PACKAGES = {"sqlmodel", "sqlalchemy", "alembic"}
+ORM_FORBIDDEN_LAYERS = {"core", "ports", "adapters"}
 
 
 def layer_of(path: pathlib.Path) -> str:
@@ -64,6 +72,8 @@ def check(path: pathlib.Path) -> list[str]:
                 failures.append(f"{name}:{lineno}: adapter imports another adapter ({module})")
             elif target not in ALLOWED.get(layer, set()) and target != layer:
                 failures.append(f"{name}:{lineno}: {layer} must not import {module}")
+        elif top in ORM_PACKAGES and layer in ORM_FORBIDDEN_LAYERS:
+            failures.append(f"{name}:{lineno}: ORM/framework package {module} forbidden in {layer}")
         elif top not in sys.stdlib_module_names and layer in ("core", "ports"):
             failures.append(f"{name}:{lineno}: {layer} imports non-stdlib {module}")
     if layer != "composition":

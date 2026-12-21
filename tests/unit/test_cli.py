@@ -15,6 +15,7 @@ from data_template.adapters.memory_store import MemoryStore
 from data_template.core.errors import BadInput, Denied, Missing
 from data_template.core.keys import etag
 from data_template.core.secrets import Secret
+from data_template.ports.persistence_port import IngestRunRecord, SampleItemRecord
 
 
 class FakeSecrets:
@@ -41,35 +42,85 @@ class FakeSql:
         return [{"n": 1, "at": datetime.date(2026, 1, 2)}]
 
 
+class FakePersistence:
+    def __init__(self) -> None:
+        self.runs: list[IngestRunRecord] = []
+        self.items: list[SampleItemRecord] = []
+        self.fail: str | None = None
+
+    def create_run(self, source_ref: str) -> IngestRunRecord:
+        if self.fail == "create":
+            raise BadInput("sql error: checkpoint failed")
+        record = IngestRunRecord(source_ref=source_ref, id=len(self.runs) + 1)
+        self.runs.append(record)
+        return record
+
+    def save_items(self, items: Sequence[SampleItemRecord]) -> int:
+        if self.fail == "save":
+            raise Missing("database unreachable")
+        self.items.extend(items)
+        return len(items)
+
+    def list_items(self, ingest_run_id: int | None = None) -> list[SampleItemRecord]:
+        if ingest_run_id is None:
+            return list(self.items)
+        return [item for item in self.items if item.ingest_run_id == ingest_run_id]
+
+
+class FakeMigrations:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, bool]] = []
+        self.checked = 0
+        self.fail: str | None = None
+
+    def migrate(self, revision: str, downgrade: bool) -> None:
+        if self.fail == "migrate":
+            raise BadInput("sql error: bad revision")
+        self.calls.append((revision, downgrade))
+
+    def check_schema(self) -> None:
+        if self.fail == "check":
+            raise BadInput("schema drift detected")
+        self.checked += 1
+
+
 class World:
     def __init__(self) -> None:
         self.store = MemoryStore()
         self.objects = MemoryObjectStore()
         self.sql = FakeSql()
+        self.persistence = FakePersistence()
+        self.migrations = FakeMigrations()
         self.deps = Deps(
             store=lambda: self.store,
             secrets=FakeSecrets,
             sql=lambda: self.sql,
             objects=lambda: self.objects,
+            persistence=lambda: self.persistence,
+            migrate=self.migrations.migrate,
+            check_schema=self.migrations.check_schema,
         )
 
 
 ROWS = b'{"ingest_run_id": 1, "name": "placeholder-alpha"}\n{"ingest_run_id": 1, "name": "b"}\n'
-INSERT = "INSERT INTO sample_item (ingest_run_id, name) VALUES (?, ?), (?, ?)"
 
 
 def test_uc_data_01_load_file_and_object(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """UC-DATA-01: rows from a file or an object are validated, then inserted once."""
+    """UC-DATA-01: rows from a file or an object are validated, then saved through persistence."""
     world = World()
     rows = tmp_path / "rows.jsonl"
     rows.write_bytes(ROWS)
     assert run(["load", "--file", str(rows)], world.deps) == 0
     world.objects.put_object("bucket-1", "rows.jsonl", ROWS, "application/x-ndjson")
     assert run(["load", "--object", "bucket-1", "rows.jsonl"], world.deps) == 0
-    params: list[object] = [1, "placeholder-alpha", 1, "b"]
-    assert world.sql.calls == [("execute", INSERT, params)] * 2
+    expected = [
+        SampleItemRecord(ingest_run_id=1, name="placeholder-alpha"),
+        SampleItemRecord(ingest_run_id=1, name="b"),
+    ]
+    assert world.persistence.items == expected * 2
+    assert world.sql.calls == []
     assert capsys.readouterr() == ("loaded 2 rows\nloaded 2 rows\n", "")
 
 
@@ -85,7 +136,61 @@ def test_uc_data_n1_load_failures(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert capsys.readouterr().err == f"error: file missing: {absent}\n"
     assert run(["load", "--object", "bucket-1", "absent"], world.deps) == 3
     assert capsys.readouterr() == ("", "error: object not found: bucket-1/absent\n")
-    assert world.sql.calls == []
+    assert world.persistence.items == []
+    world.persistence.fail = "save"
+    rows = tmp_path / "rows.jsonl"
+    rows.write_bytes(ROWS)
+    assert run(["load", "--file", str(rows)], world.deps) == 3
+    assert capsys.readouterr() == ("", "error: database unreachable\n")
+
+
+def test_uc_data_orm_01_cli_runs_items_and_migrations(capsys: pytest.CaptureFixture[str]) -> None:
+    """UC-DATA-ORM-01: runs create, items list, migrate upgrade/downgrade and check."""
+    world = World()
+    assert run(["runs", "create", "unit-source"], world.deps) == 0
+    assert world.persistence.runs == [IngestRunRecord(source_ref="unit-source", id=1)]
+    assert (
+        world.persistence.save_items(
+            [
+                SampleItemRecord(ingest_run_id=1, name="alpha"),
+                SampleItemRecord(ingest_run_id=2, name="b"),
+            ]
+        )
+        == 2
+    )
+    assert run(["items", "list"], world.deps) == 0
+    assert run(["items", "list", "--ingest-run", "1"], world.deps) == 0
+    assert run(["migrate"], world.deps) == 0
+    assert run(["migrate", "--to", "base", "--downgrade"], world.deps) == 0
+    assert run(["migrate", "--check"], world.deps) == 0
+    assert world.migrations.calls == [("head", False), ("base", True)]
+    assert world.migrations.checked == 1
+    out = capsys.readouterr().out
+    all_items = json.dumps(
+        [
+            {"ingest_run_id": 1, "name": "alpha", "id": None},
+            {"ingest_run_id": 2, "name": "b", "id": None},
+        ]
+    )
+    one_item = json.dumps([{"ingest_run_id": 1, "name": "alpha", "id": None}])
+    assert out == (
+        f"created run 1\n{all_items}\n{one_item}\nmigrated to head\nmigrated to base\nschema ok\n"
+    )
+
+
+def test_uc_data_orm_n1_cli_migration_failures(capsys: pytest.CaptureFixture[str]) -> None:
+    """UC-DATA-ORM-N1: persistence and migration failures map to the CLI error contract."""
+    world = World()
+    world.persistence.fail = "create"
+    assert run(["runs", "create", "x"], world.deps) == 2
+    world.migrations.fail = "migrate"
+    assert run(["migrate"], world.deps) == 2
+    world.migrations.fail = "check"
+    assert run(["migrate", "--check"], world.deps) == 2
+    assert capsys.readouterr().err == (
+        "error: sql error: checkpoint failed\nerror: sql error: bad revision\n"
+        "error: schema drift detected\n"
+    )
 
 
 def test_uc_data_store_01_cli(capsys: pytest.CaptureFixture[str]) -> None:
@@ -206,6 +311,8 @@ def test_uc_data_sql_n1_cli(capsys: pytest.CaptureFixture[str]) -> None:
         (["secret"], "the following arguments are required: op"),
         (["object"], "the following arguments are required: op"),
         (["sql"], "the following arguments are required: op"),
+        (["runs"], "the following arguments are required: op"),
+        (["items"], "the following arguments are required: op"),
         (["load"], "one of the arguments --file --object is required"),
         (["load", "--object", "b"], "argument --object: expected 2 arguments"),
         (["load", "--file", "f", "--object", "b", "k"], "not allowed with argument"),

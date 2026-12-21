@@ -8,6 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 from data_template.adapters.env_file_secrets import EnvFileSecrets
 from data_template.adapters.file_object_store import FileObjectStore
@@ -18,6 +20,13 @@ from data_template.adapters.vault_shape_secrets import VaultShapeSecrets
 from data_template.composition import main
 from data_template.core.errors import BadInput, Denied, Missing
 from data_template.core.secrets import Secret
+from data_template.persistence.alembic_runner import check_schema, migrate
+from data_template.persistence.sqlmodel_persistence import (
+    SqlModelPersistence,
+    postgres_engine,
+    sqlite_engine,
+)
+from data_template.ports.persistence_port import SampleItemRecord
 
 pytestmark = pytest.mark.live
 
@@ -193,6 +202,96 @@ def test_uc_data_sql_n1_postgres_unreachable_and_wrong_password(secrets_file: Pa
     with pytest.raises(Missing) as caught:
         PostgresSql(DATABASE_URL, Secret("wrong-password-not-real")).query("SELECT 1", [])
     assert "wrong-password-not-real" not in str(caught.value)
+
+
+# --- UC-DATA-ORM on real SQLite and compose Postgres --------------------------------------
+
+
+def test_uc_data_orm_01_real_sqlite_migrations_and_persistence(tmp_path: Path) -> None:
+    """UC-DATA-ORM-01: Alembic applies fresh SQLite schema; SQLModel adapter round trips."""
+    engine = sqlite_engine(str(tmp_path / "orm.sqlite3"))
+    migrate(engine, "head")
+    check_schema(engine)
+    persistence = SqlModelPersistence(engine)
+    run = persistence.create_run("live-sqlite")
+    assert run.id == 1
+    assert persistence.save_items([SampleItemRecord(ingest_run_id=1, name="alpha")]) == 1
+    assert persistence.list_items(1) == [SampleItemRecord(ingest_run_id=1, name="alpha", id=1)]
+    with pytest.raises(BadInput, match="UNIQUE constraint failed"):
+        persistence.save_items(
+            [
+                SampleItemRecord(ingest_run_id=1, name="alpha"),
+                SampleItemRecord(ingest_run_id=1, name="beta"),
+            ]
+        )
+    assert len(persistence.list_items()) == 1
+    migrate(engine, "base", downgrade=True)
+    with pytest.raises(BadInput, match="no such table"):
+        persistence.list_items()
+    migrate(engine, "head")
+    check_schema(engine)
+
+
+def test_uc_data_orm_01_postgres_adopts_raw_schema_and_persists(secrets_file: Path) -> None:
+    """UC-DATA-ORM-01: Alembic adopts raw-SQL compose schema; adapter writes/reads rows."""
+    password = EnvFileSecrets(str(secrets_file)).get("PG_PASSWORD")
+    engine = postgres_engine(DATABASE_URL, password)
+    migrate(engine, "head")
+    check_schema(engine)
+    persistence = SqlModelPersistence(engine)
+    source = f"live-orm-{uuid4().hex}"
+    run = persistence.create_run(source)
+    assert run.id is not None and run.id > 0
+    unique = f"live-orm-item-{uuid4().hex}"
+    assert persistence.save_items([SampleItemRecord(ingest_run_id=run.id, name=unique)]) == 1
+    found = persistence.list_items(run.id)
+    assert [record.name for record in found] == [unique]
+    with pytest.raises(BadInput, match="duplicate key value violates unique constraint"):
+        persistence.save_items(
+            [
+                SampleItemRecord(ingest_run_id=run.id, name=unique),
+                SampleItemRecord(ingest_run_id=run.id, name=f"{unique}-second"),
+            ]
+        )
+    with pytest.raises(BadInput, match="violates check constraint"):
+        persistence.save_items([SampleItemRecord(ingest_run_id=run.id, name="   ")])
+    with pytest.raises(Missing):
+        SqlModelPersistence(
+            postgres_engine("postgresql://template_admin@127.0.0.1:1/none", Secret("x"))
+        ).list_items()
+    engine.dispose()
+
+
+def test_uc_data_orm_01_postgres_fresh_database_migrate_and_rollback(secrets_file: Path) -> None:
+    """UC-DATA-ORM-01: fresh Postgres database migrates to head, validates and downgrades."""
+    password = EnvFileSecrets(str(secrets_file)).get("PG_PASSWORD")
+    admin_url = make_url(DATABASE_URL).set(database="postgres")
+    admin = create_engine(
+        admin_url.set(drivername="postgresql+psycopg", password=password.reveal()),
+        isolation_level="AUTOCOMMIT",
+    )
+    name = f"orm_{uuid4().hex}"
+    with admin.connect() as connection:
+        connection.execute(text(f'CREATE DATABASE "{name}"'))
+    fresh_url = make_url(DATABASE_URL).set(database=name)
+    dsn = fresh_url.render_as_string(hide_password=True)
+    engine = postgres_engine(dsn, password)
+    try:
+        migrate(engine, "head")
+        check_schema(engine)
+        persistence = SqlModelPersistence(engine)
+        run = persistence.create_run("fresh-postgres")
+        assert run.id == 1
+        migrate(engine, "base", downgrade=True)
+        with pytest.raises(BadInput):
+            check_schema(engine)
+        migrate(engine, "head")
+        check_schema(engine)
+    finally:
+        engine.dispose()
+        with admin.connect() as connection:
+            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+        admin.dispose()
 
 
 def test_uc_data_01_load_through_composition_into_postgres(

@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 
+from sqlalchemy import Engine
+
 from .adapters.cli import Deps, run
 from .adapters.env_file_secrets import EnvFileSecrets
 from .adapters.file_object_store import FileObjectStore
@@ -15,7 +17,14 @@ from .adapters.postgres_sql import PostgresSql
 from .adapters.sqlite_sql import SqliteSql
 from .adapters.vault_shape_secrets import VaultShapeSecrets
 from .core.errors import BadInput, Missing
+from .persistence.alembic_runner import check_schema, migrate
+from .persistence.sqlmodel_persistence import (
+    SqlModelPersistence,
+    postgres_engine,
+    sqlite_engine,
+)
 from .ports.object_store_port import ObjectStorePort
+from .ports.persistence_port import PersistencePort
 from .ports.secrets_port import SecretsPort
 from .ports.sql_port import SqlPort
 from .ports.store_port import StorePort
@@ -53,18 +62,49 @@ def build(env: Mapping[str, str]) -> Deps:
         allowed = env.get("SECRETS_ALLOWED_PATHS", "").split(",")
         return VaultShapeSecrets(path, [item.strip() for item in allowed if item.strip()])
 
+    def engine() -> Engine:
+        if _backend(env, "SQL_BACKEND", ("postgres", "sqlite")) == "sqlite":
+            return sqlite_engine(_setting(env, "SQLITE_PATH"))
+        password = secrets().get(_setting(env, "PG_PASSWORD_SECRET"))
+        return postgres_engine(_setting(env, "DATABASE_URL"), password)
+
     def sql() -> SqlPort:
         if _backend(env, "SQL_BACKEND", ("postgres", "sqlite")) == "sqlite":
             return SqliteSql(_setting(env, "SQLITE_PATH"))
         password = secrets().get(_setting(env, "PG_PASSWORD_SECRET"))
         return PostgresSql(_setting(env, "DATABASE_URL"), password)
 
+    def persistence() -> PersistencePort:
+        return SqlModelPersistence(engine())
+
+    def migrate_to(revision: str, downgrade: bool) -> None:
+        active = engine()
+        try:
+            migrate(active, revision, downgrade=downgrade)
+        finally:
+            active.dispose()
+
+    def validate_schema() -> None:
+        active = engine()
+        try:
+            check_schema(active)
+        finally:
+            active.dispose()
+
     def objects() -> ObjectStorePort:
         if _backend(env, "OBJECT_BACKEND", ("file", "memory")) == "memory":
             return memory_objects
         return FileObjectStore(_setting(env, "OBJECT_ROOT"))
 
-    return Deps(store=store, secrets=secrets, sql=sql, objects=objects)
+    return Deps(
+        store=store,
+        secrets=secrets,
+        sql=sql,
+        objects=objects,
+        persistence=persistence,
+        migrate=migrate_to,
+        check_schema=validate_schema,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

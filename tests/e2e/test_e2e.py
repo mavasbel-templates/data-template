@@ -15,18 +15,12 @@ from data_template import composition
 
 from .conftest import App
 
-SCHEMA = (
-    "CREATE TABLE ingest_run (id INTEGER PRIMARY KEY)",
-    "CREATE TABLE sample_item (ingest_run_id INTEGER NOT NULL REFERENCES ingest_run (id), "
-    "name TEXT NOT NULL CHECK (length(trim(name)) > 0), UNIQUE (ingest_run_id, name))",
-    "INSERT INTO ingest_run (id) VALUES (1)",
-)
 ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 
 def _migrate(app: App) -> None:
-    for statement in SCHEMA:
-        assert app("sql", "execute", statement)[0] == 0
+    assert app("migrate", "--to", "head") == (0, "migrated to head\n", "")
+    assert app("runs", "create", "seed") == (0, "created run 1\n", "")
 
 
 def _names(app: App) -> list[dict[str, object]]:
@@ -92,6 +86,80 @@ def test_uc_data_n1_bad_rows_write_nothing(app: App, data: bytes, message: str) 
     rows.write_bytes(data)
     assert app("load", "--file", str(rows)) == (2, "", f"error: {message}\n")
     assert _names(app) == []
+
+
+# --- UC-DATA-ORM: persistence port, SQLModel adapter, Alembic migrations ------------------
+
+
+def test_uc_data_orm_01_migrate_check_runs_and_items(app: App) -> None:
+    """UC-DATA-ORM-01: migrate fresh SQLite, check schema, create run, list items."""
+    assert app("migrate", "--to", "head") == (0, "migrated to head\n", "")
+    assert app("migrate", "--check") == (0, "schema ok\n", "")
+    assert app("runs", "create", "e2e-run") == (0, "created run 1\n", "")
+    rows = app.root / "rows.jsonl"
+    rows.write_bytes(b'{"ingest_run_id": 1, "name": "alpha"}\n')
+    assert app("load", "--file", str(rows)) == (0, "loaded 1 rows\n", "")
+    assert app("items", "list") == (
+        0,
+        '[{"ingest_run_id": 1, "name": "alpha", "id": 1}]\n',
+        "",
+    )
+    assert app("items", "list", "--ingest-run", "1") == (
+        0,
+        '[{"ingest_run_id": 1, "name": "alpha", "id": 1}]\n',
+        "",
+    )
+    assert app("items", "list", "--ingest-run", "2") == (0, "[]\n", "")
+
+
+def test_uc_data_orm_01_migrate_downgrade_and_reupgrade(app: App) -> None:
+    """UC-DATA-ORM-01: downgrade to base removes tables; upgrade restores them."""
+    _migrate(app)
+    assert app("migrate", "--to", "base", "--downgrade") == (0, "migrated to base\n", "")
+    assert app("sql", "query", "SELECT 1 AS one") == (0, '[{"one": 1}]\n', "")
+    assert app("migrate", "--to", "head") == (0, "migrated to head\n", "")
+    assert app("migrate", "--check") == (0, "schema ok\n", "")
+
+
+def test_uc_data_orm_n1_migrations_and_drift_errors(app: App) -> None:
+    """UC-DATA-ORM-N1: bad revision 2, schema drift 2, unreachable SQLite 3."""
+    _migrate(app)
+    assert app("migrate", "--to", "no-such-revision") == (
+        2,
+        "",
+        "error: migration error: Can't locate revision identified by 'no-such-revision'\n",
+    )
+    app("sql", "execute", "DROP INDEX sample_item_ingest_run_id_idx")
+    assert app("migrate", "--check") == (2, "", "error: schema drift detected\n")
+    absent = app.root / "no-dir" / "x.sqlite3"
+    unreachable = app.fresh(SQLITE_PATH=str(absent))
+    assert unreachable("migrate") == (3, "", "error: database unreachable\n")
+    assert unreachable("migrate", "--check") == (3, "", "error: database unreachable\n")
+    assert unreachable("items", "list") == (3, "", "error: database unreachable\n")
+
+
+def test_uc_data_orm_n1_postgres_wiring_and_secret_errors(app: App) -> None:
+    """UC-DATA-ORM-N1: persist wiring uses SecretsPort; unreachable and missing exit 3."""
+    secrets = app.root / "pg-orm.env"
+    secrets.write_text("PG_PASSWORD=example-token-not-real\n", encoding="utf-8")
+    postgres = app.fresh(
+        SQL_BACKEND="postgres",
+        SECRETS_FILE=str(secrets),
+        PG_PASSWORD_SECRET="PG_PASSWORD",
+        DATABASE_URL="postgresql://nobody@127.0.0.1:1/none",
+    )
+    assert postgres("runs", "create", "x") == (3, "", "error: database unreachable\n")
+    assert postgres("migrate") == (3, "", "error: database unreachable\n")
+    assert postgres.fresh(PG_PASSWORD_SECRET="ABSENT")("migrate") == (
+        3,
+        "",
+        "error: secret not found: ABSENT\n",
+    )
+    assert postgres.fresh(DATABASE_URL="")("runs", "create", "x") == (
+        3,
+        "",
+        "error: setting missing: DATABASE_URL\n",
+    )
 
 
 def test_uc_data_n1_missing_sources(app: App) -> None:
@@ -503,7 +571,9 @@ def test_uc_data_sql_n1_errors(app: App) -> None:
         "",
         "error: sql error: no such column: nope\n",
     )
-    assert app("sql", "execute", "INSERT INTO sample_item VALUES (?, ?)", "9", "x") == (
+    assert app(
+        "sql", "execute", "INSERT INTO sample_item (ingest_run_id, name) VALUES (?, ?)", "9", "x"
+    ) == (
         2,
         "",
         "error: sql error: FOREIGN KEY constraint failed\n",

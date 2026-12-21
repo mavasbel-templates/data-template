@@ -11,6 +11,7 @@ from data_template.adapters.cli import Deps, run
 from data_template.core.errors import BadInput, Denied, Missing
 from data_template.core.keys import StoredObject, etag
 from data_template.core.secrets import Secret
+from data_template.ports.persistence_port import IngestRunRecord, SampleItemRecord
 
 
 class FakeStore:
@@ -73,16 +74,67 @@ class FakeObjects:
         return StoredObject(body, content_type, etag(body))
 
 
+class FakePersistence:
+    def __init__(self, unreachable: bool = False) -> None:
+        self.unreachable = unreachable
+        self.runs: list[IngestRunRecord] = []
+        self.items: list[SampleItemRecord] = []
+
+    def create_run(self, source_ref: str) -> IngestRunRecord:
+        if self.unreachable:
+            raise Missing("database unreachable")
+        record = IngestRunRecord(source_ref=source_ref, id=len(self.runs) + 1)
+        self.runs.append(record)
+        return record
+
+    def save_items(self, items: Sequence[SampleItemRecord]) -> int:
+        if self.unreachable:
+            raise Missing("database unreachable")
+        if any(item.name == "dup" for item in items) and any(
+            item.name == "dup" for item in self.items
+        ):
+            raise BadInput("sql error: duplicate key value violates unique constraint")
+        self.items.extend(items)
+        return len(items)
+
+    def list_items(self, ingest_run_id: int | None = None) -> list[SampleItemRecord]:
+        if ingest_run_id is None:
+            return list(self.items)
+        return [item for item in self.items if item.ingest_run_id == ingest_run_id]
+
+
+class FakeMigrations:
+    def __init__(self, unreachable: bool = False) -> None:
+        self.unreachable = unreachable
+        self.applied: list[tuple[str, bool]] = []
+        self.checked = 0
+
+    def migrate(self, revision: str, downgrade: bool) -> None:
+        if self.unreachable:
+            raise Missing("database unreachable")
+        self.applied.append((revision, downgrade))
+
+    def check_schema(self) -> None:
+        if self.unreachable:
+            raise Missing("database unreachable")
+        self.checked += 1
+
+
 class World:
     def __init__(self, unreachable: bool = False) -> None:
         self.store = FakeStore()
         self.sql = FakeSql(unreachable)
         self.objects = FakeObjects()
+        self.persistence = FakePersistence(unreachable)
+        self.migrations = FakeMigrations(unreachable)
         self.deps = Deps(
             store=lambda: self.store,
             secrets=FakeSecrets,
             sql=lambda: self.sql,
             objects=lambda: self.objects,
+            persistence=lambda: self.persistence,
+            migrate=self.migrations.migrate,
+            check_schema=self.migrations.check_schema,
         )
 
 
@@ -90,17 +142,51 @@ ROWS = b'{"ingest_run_id": 1, "name": "placeholder-alpha"}\n'
 
 
 def test_uc_data_01_load_from_object(capsys: pytest.CaptureFixture[str]) -> None:
-    """UC-DATA-01: rows read from an object are validated and inserted in one statement."""
+    """UC-DATA-01: rows read from an object are validated and saved through PersistencePort."""
     world = World()
     world.objects.put_object("rows-bucket", "rows.jsonl", ROWS, "application/x-ndjson")
     assert run(["load", "--object", "rows-bucket", "rows.jsonl"], world.deps) == 0
-    assert world.sql.executed == [
-        (
-            "INSERT INTO sample_item (ingest_run_id, name) VALUES (?, ?)",
-            [1, "placeholder-alpha"],
-        )
-    ]
+    assert world.persistence.items == [SampleItemRecord(ingest_run_id=1, name="placeholder-alpha")]
+    assert world.sql.executed == []
     assert capsys.readouterr().out == "loaded 1 rows\n"
+
+
+def test_uc_data_orm_01_component_runs_items_migrations(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """UC-DATA-ORM-01: component scenario through the CLI with fake persistence and migrations."""
+    world = World()
+    assert run(["runs", "create", "component-run"], world.deps) == 0
+    assert world.persistence.runs == [IngestRunRecord(source_ref="component-run", id=1)]
+    assert run(["migrate"], world.deps) == 0
+    assert run(["migrate", "--to", "base", "--downgrade"], world.deps) == 0
+    assert run(["migrate", "--check"], world.deps) == 0
+    assert world.migrations.applied == [("head", False), ("base", True)]
+    assert world.migrations.checked == 1
+    assert capsys.readouterr().out == (
+        "created run 1\nmigrated to head\nmigrated to base\nschema ok\n"
+    )
+
+
+def test_uc_data_orm_n1_component_persistence_failures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """UC-DATA-ORM-N1: unreachable persistence and duplicate rows exit 3 and 2; nothing partial."""
+    world = World()
+    assert run(["runs", "create", "component-run"], world.deps) == 0
+    rows = tmp_path / "rows.jsonl"
+    rows.write_bytes(b'{"ingest_run_id": 1, "name": "dup"}\n')
+    assert run(["load", "--file", str(rows)], world.deps) == 0
+    assert run(["load", "--file", str(rows)], world.deps) == 2
+    assert capsys.readouterr().err == (
+        "error: sql error: duplicate key value violates unique constraint\n"
+    )
+    assert run(["runs", "create", "x"], World(unreachable=True).deps) == 3
+    assert run(["migrate"], World(unreachable=True).deps) == 3
+    assert run(["migrate", "--check"], World(unreachable=True).deps) == 3
+    assert capsys.readouterr().err == (
+        "error: database unreachable\nerror: database unreachable\nerror: database unreachable\n"
+    )
 
 
 def test_uc_data_n1_invalid_row_writes_nothing(
@@ -111,7 +197,7 @@ def test_uc_data_n1_invalid_row_writes_nothing(
     rows = tmp_path / "rows.jsonl"
     rows.write_bytes(ROWS + b'{"ingest_run_id": 1, "name": ""}\n')
     assert run(["load", "--file", str(rows)], world.deps) == 2
-    assert world.sql.executed == []
+    assert world.persistence.items == []
     rows.write_bytes(ROWS)
     assert run(["load", "--file", str(rows)], World(unreachable=True).deps) == 3
     assert capsys.readouterr().err == (

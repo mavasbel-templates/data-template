@@ -19,8 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # composition.py is covered by the end-to-end suite only and has no mutation gate. The unit and
-# component suites mutate everything else, including postgres_sql.py through the
-# fake driver; the live tier runs postgres_sql.py against compose Postgres.
+# component suites mutate everything else, including postgres_sql.py through the fake driver,
+# the persistence layer (SQLModel entities, adapter, Alembic runner and migration versions)
+# against SQLite in unit tests, and adapters/cli.py through fakes; the live tier runs the
+# persistence adapter and migrations against real SQLite and compose Postgres.
 DO_NOT_MUTATE = '["src/data_template/composition.py"]'
 SELECTION = '["tests/unit", "tests/component"]'
 GOOD = {"killed", "timeout"}

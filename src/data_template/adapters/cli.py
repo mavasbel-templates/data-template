@@ -6,12 +6,13 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..core.errors import AppError, BadInput, Denied, Missing
-from ..core.rows import plan_load
+from ..core.rows import parse_items
 from ..ports.object_store_port import ObjectStorePort
+from ..ports.persistence_port import PersistencePort, SampleItemRecord
 from ..ports.secrets_port import SecretsPort
 from ..ports.sql_port import SqlPort
 from ..ports.store_port import StorePort
@@ -25,6 +26,9 @@ class Deps:
     secrets: Callable[[], SecretsPort]
     sql: Callable[[], SqlPort]
     objects: Callable[[], ObjectStorePort]
+    persistence: Callable[[], PersistencePort]
+    migrate: Callable[[str, bool], None]
+    check_schema: Callable[[], None]
 
 
 def _read(path: str) -> bytes:
@@ -46,8 +50,30 @@ def _load(args: argparse.Namespace, deps: Deps) -> None:
         data = _read(args.file)
     else:
         data = deps.objects().get_object(args.object[0], args.object[1]).body
-    sql, params = plan_load(data)
-    print(f"loaded {deps.sql().execute(sql, params)} rows")
+    items = [
+        SampleItemRecord(ingest_run_id=item.ingest_run_id, name=item.name)
+        for item in parse_items(data)
+    ]
+    print(f"loaded {deps.persistence().save_items(items)} rows")
+
+
+def _run_create(args: argparse.Namespace, deps: Deps) -> None:
+    record = deps.persistence().create_run(args.source_ref)
+    print(f"created run {record.id}")
+
+
+def _items_list(args: argparse.Namespace, deps: Deps) -> None:
+    records = deps.persistence().list_items(args.ingest_run)
+    print(json.dumps([asdict(record) for record in records]))
+
+
+def _migrate(args: argparse.Namespace, deps: Deps) -> None:
+    if args.check:
+        deps.check_schema()
+        print("schema ok")
+        return
+    deps.migrate(args.to, args.downgrade)
+    print(f"migrated to {args.to}")
 
 
 def _store_put(args: argparse.Namespace, deps: Deps) -> None:
@@ -151,6 +177,22 @@ def build_parser() -> argparse.ArgumentParser:
     sql_query.add_argument("sql")
     sql_query.add_argument("params", nargs="*")
     sql_query.set_defaults(handler=_sql_query)
+
+    runs = commands.add_parser("runs").add_subparsers(dest="op", required=True)
+    runs_create = runs.add_parser("create")
+    runs_create.add_argument("source_ref")
+    runs_create.set_defaults(handler=_run_create)
+
+    items = commands.add_parser("items").add_subparsers(dest="op", required=True)
+    items_list = items.add_parser("list")
+    items_list.add_argument("--ingest-run", type=int)
+    items_list.set_defaults(handler=_items_list)
+
+    migrate_parser = commands.add_parser("migrate")
+    migrate_parser.add_argument("--to", default="head")
+    migrate_parser.add_argument("--downgrade", action="store_true")
+    migrate_parser.add_argument("--check", action="store_true")
+    migrate_parser.set_defaults(handler=_migrate)
     return parser
 
 

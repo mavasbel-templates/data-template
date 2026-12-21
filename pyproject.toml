@@ -5,7 +5,11 @@ description = "Gated data starter template: hexagonal loader over SQL, store, se
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.15,<3.16"
-dependencies = ["psycopg[binary]==3.3.10"]
+dependencies = [
+  "alembic==1.20.1",
+  "psycopg[binary]==3.3.10",
+  "sqlmodel==0.0.51",
+]
 
 [project.scripts]
 dataload = "data_template.composition:main"

@@ -1,14 +1,12 @@
-"""Row parsing, validation and the single-statement insert plan (UC-DATA-01/N1)."""
+"""Row parsing and validation for the data loader (UC-DATA-01/N1)."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .errors import BadInput
-
-INSERT_PREFIX = "INSERT INTO sample_item (ingest_run_id, name) VALUES "
 
 
 @dataclass(frozen=True)
@@ -53,17 +51,9 @@ def parse_jsonl(data: bytes) -> list[dict[str, object]]:
     return rows
 
 
-def insert_plan(items: Sequence[Item]) -> tuple[str, list[object]]:
-    """One INSERT statement for every row, so a failing row leaves no partial load."""
+def parse_items(data: bytes) -> list[Item]:
+    """Validate every row before any write happens; empty input is bad input."""
+    items = [validate_row(row) for row in parse_jsonl(data)]
     if not items:
         raise BadInput("no rows to load")
-    values = ", ".join("(?, ?)" for _ in items)
-    params: list[object] = []
-    for item in items:
-        params.extend((item.ingest_run_id, item.name))
-    return INSERT_PREFIX + values, params
-
-
-def plan_load(data: bytes) -> tuple[str, list[object]]:
-    """Validate every row before any write is planned."""
-    return insert_plan([validate_row(row) for row in parse_jsonl(data)])
+    return items

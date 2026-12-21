@@ -14,7 +14,7 @@ from data_template.core.keys import (
     validate_key,
     validate_object_key,
 )
-from data_template.core.rows import Item, insert_plan, parse_jsonl, plan_load, validate_row
+from data_template.core.rows import Item, parse_items, parse_jsonl, validate_row
 from data_template.core.secrets import Secret, parse_env, parse_vault, split_name
 
 
@@ -71,27 +71,19 @@ def test_parse_jsonl_rejects_bad_input(data: bytes, message: str) -> None:
     assert str(caught.value) == message
 
 
-def test_insert_plan_is_one_parameterised_statement() -> None:
-    items = [Item(7, "placeholder-alpha"), Item(8, "placeholder-beta")]
-    assert insert_plan(items) == (
-        "INSERT INTO sample_item (ingest_run_id, name) VALUES (?, ?), (?, ?)",
-        [7, "placeholder-alpha", 8, "placeholder-beta"],
-    )
-
-
-def test_insert_plan_rejects_empty_input() -> None:
-    with pytest.raises(BadInput) as caught:
-        insert_plan([])
-    assert str(caught.value) == "no rows to load"
-
-
-def test_plan_load_validates_every_row_before_planning() -> None:
-    assert plan_load(b'{"name": " x ", "ingest_run_id": 1}\n') == (
-        "INSERT INTO sample_item (ingest_run_id, name) VALUES (?, ?)",
-        [1, "x"],
-    )
+def test_parse_items_validates_every_row_in_order() -> None:
+    assert parse_items(b'{"name": " x ", "ingest_run_id": 1}\n') == [Item(1, "x")]
+    assert parse_items(
+        b'{"name": " a ", "ingest_run_id": 1}\n{"name": "b", "ingest_run_id": 2}\n'
+    ) == [Item(1, "a"), Item(2, "b")]
     with pytest.raises(BadInput):
-        plan_load(b'{"name": "x", "ingest_run_id": 1}\n{"name": ""}\n')
+        parse_items(b'{"name": "x", "ingest_run_id": 1}\n{"name": ""}\n')
+
+
+def test_parse_items_rejects_empty_input() -> None:
+    with pytest.raises(BadInput) as caught:
+        parse_items(b"\n  \n")
+    assert str(caught.value) == "no rows to load"
 
 
 @pytest.mark.parametrize("key", ["a", "a/b.c", "A-1_z/.hidden/x..y", "..x"])
