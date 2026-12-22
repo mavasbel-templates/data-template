@@ -7,8 +7,14 @@ import os
 import tempfile
 from pathlib import Path
 
-from ..core.errors import BadInput, Missing
-from ..core.keys import META_SUFFIX, StoredObject, etag, validate_bucket, validate_object_key
+from data_template.core.errors import BadInput, Missing
+from data_template.core.keys import (
+    META_SUFFIX,
+    StoredObject,
+    etag,
+    validate_bucket,
+    validate_object_key,
+)
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

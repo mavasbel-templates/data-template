@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..core.keys import validate_key
+from data_template.core.keys import validate_key
 
 
 class MemoryStore:

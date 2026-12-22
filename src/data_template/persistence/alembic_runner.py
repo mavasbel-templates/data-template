@@ -14,9 +14,9 @@ from sqlalchemy import Engine, Identity
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import SQLModel
 
-from ..core.errors import BadInput
-from .models import IngestRunModel, SampleItemModel  # noqa: F401
-from .sqlmodel_persistence import map_error
+from data_template.core.errors import BadInput
+from data_template.persistence.models import IngestRunModel, SampleItemModel  # noqa: F401
+from data_template.persistence.sqlmodel_persistence import map_error
 
 ALEMBIC_INI = Path(__file__).with_name("alembic.ini")
 

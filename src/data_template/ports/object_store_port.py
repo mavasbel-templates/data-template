@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..core.keys import StoredObject
+from data_template.core.keys import StoredObject
 
 
 class ObjectStorePort(Protocol):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from .errors import BadInput
+from data_template.core.errors import BadInput
 
 ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 EXPORT_PREFIX = "export "

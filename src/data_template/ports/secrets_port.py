@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..core.secrets import Secret
+from data_template.core.secrets import Secret
 
 
 class SecretsPort(Protocol):

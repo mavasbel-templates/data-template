@@ -62,6 +62,9 @@ def check(path: pathlib.Path) -> list[str]:
     layer = layer_of(path)
     name = path.relative_to(SRC).as_posix()
     failures: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            failures.append(f"{name}:{node.lineno}: relative import (use data_template.*)")
     for lineno, module in imported(path, tree):
         top = module.split(".")[0]
         if top == "__future__":

@@ -6,8 +6,8 @@ import os
 import tempfile
 from pathlib import Path
 
-from ..core.errors import BadInput, Missing
-from ..core.keys import validate_key
+from data_template.core.errors import BadInput, Missing
+from data_template.core.keys import validate_key
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

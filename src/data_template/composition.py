@@ -7,27 +7,27 @@ from collections.abc import Mapping, Sequence
 
 from sqlalchemy import Engine
 
-from .adapters.cli import Deps, run
-from .adapters.env_file_secrets import EnvFileSecrets
-from .adapters.file_object_store import FileObjectStore
-from .adapters.file_store import FileStore
-from .adapters.memory_object_store import MemoryObjectStore
-from .adapters.memory_store import MemoryStore
-from .adapters.postgres_sql import PostgresSql
-from .adapters.sqlite_sql import SqliteSql
-from .adapters.vault_shape_secrets import VaultShapeSecrets
-from .core.errors import BadInput, Missing
-from .persistence.alembic_runner import check_schema, migrate
-from .persistence.sqlmodel_persistence import (
+from data_template.adapters.cli import Deps, run
+from data_template.adapters.env_file_secrets import EnvFileSecrets
+from data_template.adapters.file_object_store import FileObjectStore
+from data_template.adapters.file_store import FileStore
+from data_template.adapters.memory_object_store import MemoryObjectStore
+from data_template.adapters.memory_store import MemoryStore
+from data_template.adapters.postgres_sql import PostgresSql
+from data_template.adapters.sqlite_sql import SqliteSql
+from data_template.adapters.vault_shape_secrets import VaultShapeSecrets
+from data_template.core.errors import BadInput, Missing
+from data_template.persistence.alembic_runner import check_schema, migrate
+from data_template.persistence.sqlmodel_persistence import (
     SqlModelPersistence,
     postgres_engine,
     sqlite_engine,
 )
-from .ports.object_store_port import ObjectStorePort
-from .ports.persistence_port import PersistencePort
-from .ports.secrets_port import SecretsPort
-from .ports.sql_port import SqlPort
-from .ports.store_port import StorePort
+from data_template.ports.object_store_port import ObjectStorePort
+from data_template.ports.persistence_port import PersistencePort
+from data_template.ports.secrets_port import SecretsPort
+from data_template.ports.sql_port import SqlPort
+from data_template.ports.store_port import StorePort
 
 
 def _setting(env: Mapping[str, str], name: str) -> str:

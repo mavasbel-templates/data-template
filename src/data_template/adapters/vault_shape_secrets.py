@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from ..core.errors import Denied, Missing
-from ..core.secrets import Secret, parse_vault, split_name
+from data_template.core.errors import Denied, Missing
+from data_template.core.secrets import Secret, parse_vault, split_name
 
 
 class VaultShapeSecrets:

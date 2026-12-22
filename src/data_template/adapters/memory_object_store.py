@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ..core.errors import Missing
-from ..core.keys import StoredObject, etag, validate_bucket, validate_object_key
+from data_template.core.errors import Missing
+from data_template.core.keys import StoredObject, etag, validate_bucket, validate_object_key
 
 
 class MemoryObjectStore:

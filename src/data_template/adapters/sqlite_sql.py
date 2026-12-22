@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 
-from ..core.errors import BadInput, Missing
+from data_template.core.errors import BadInput, Missing
 
 
 class SqliteSql:

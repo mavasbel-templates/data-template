@@ -8,8 +8,8 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from ..core.errors import BadInput, Missing
-from ..core.secrets import Secret
+from data_template.core.errors import BadInput, Missing
+from data_template.core.secrets import Secret
 
 
 def to_pyformat(sql: str) -> str:

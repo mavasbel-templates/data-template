@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .errors import BadInput
+from data_template.core.errors import BadInput
 
 
 @dataclass(frozen=True)

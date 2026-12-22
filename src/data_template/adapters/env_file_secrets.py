@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..core.errors import Missing
-from ..core.secrets import Secret, parse_env
+from data_template.core.errors import Missing
+from data_template.core.secrets import Secret, parse_env
 
 
 class EnvFileSecrets:
